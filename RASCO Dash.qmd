@@ -1,0 +1,998 @@
+---
+title: "RASCO Dashboard"
+format:
+  dashboard:
+    embed-resources: true
+---
+
+```{r}
+#| include: false
+library(knitr)
+library(scales)
+library(ggplot2)
+library(plotly)
+library(dplyr)
+library(tidyverse)
+library(readxl)
+library(crosstalk)
+
+month = 'Nov'
+year = 26
+fy= 27
+
+###Monthly Volume###
+data = read_xlsx('/Users/matt/R/RASCO/Sales Data.xlsx')
+months = unique(month(data$Date[data$FY == fy], label = T, abbr = T))
+
+d1 = data[data$Measure == 'Each' &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT',]
+d2 = data[data$Measure == 'Tons' &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT',]
+d3 = d1[month(d1$Date, label = T, abbr = T) %in% months ,] %>%
+  group_by(`PRODUCT NAME`, FY) %>%
+  summarise(across(Tickets:Total, ~ sum(.x, na.rm = TRUE)))
+d4 = d2[month(d2$Date, label = T, abbr = T) %in% months ,] %>%
+  group_by(`PRODUCT NAME`, FY) %>%
+  summarise(across(Tickets:Total, ~ sum(.x, na.rm = TRUE)))
+
+sd1 = SharedData$new(d1, key = ~`PRODUCT NAME`, group = 'prod')
+sd2 = SharedData$new(d2, key = ~`PRODUCT NAME`, group = 'prod2')
+sd3 = SharedData$new(d3, key = ~`PRODUCT NAME`, group = 'prod')
+sd4 = SharedData$new(d4, key = ~`PRODUCT NAME`, group = 'prod2')
+
+# ---- Fixed color per product (keeps colors the same in both graphs and the legend) ----
+products = sort(unique(d1$`PRODUCT NAME`))
+products2 = sort(unique(d2$`PRODUCT NAME`))
+
+dash_colors = c("#1F4E79", "#E07B39", "#2A9D8F", "#8E6C8A", "#B5B5B5", "#C0392B",
+                "#6A994E", "#F2C14E", "#4D908E", "#7B2D26")   
+dash_colors2 = c('#0000FF', 'dodgerblue', 'darkseagreen', 'brown', 'burlywood',
+                 'chartreuse', 'cyan', 'deeppink')
+
+pal = setNames(rep_len(dash_colors, length(products)), products)
+pal2 = setNames(rep_len(dash_colors2, length(products2)), products2)
+
+# ---- CSS: color swatch in front of each checkbox label, matching the line colors ----
+legend_css = paste0(
+  '.crosstalk-input-checkboxgroup input[value="', gsub('"', '\\\\"', names(pal)), '"] + span::before {',
+  'content:""; display:inline-block; width:12px; height:12px; border-radius:2px;',
+  'margin-right:6px; background:', pal, ';}',
+  collapse = '\n')
+
+legend_css2 = paste0(
+  '.crosstalk-input-checkboxgroup input[value="', gsub('"', '\\\\"', names(pal2)), '"] + span::before {',
+  'content:""; display:inline-block; width:12px; height:12px; border-radius:2px;',
+  'margin-right:6px; background:', pal2, ';}',
+  collapse = '\n')
+
+theme_dashboard = function(base_size = 12, base_family = "sans") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Background
+      plot.background  = element_rect(fill = "white", color = NA),
+      panel.background = element_rect(fill = "white", color = NA),
+      
+      # Gridlines: light horizontal only
+      panel.grid.major.y = element_line(color = "#E6E6E6", linewidth = 0.4),
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor   = element_blank(),
+      
+      # Axes
+      axis.line.x  = element_line(color = "#555555", linewidth = 0.5),
+      axis.ticks.x = element_line(color = "#555555", linewidth = 0.5),
+      axis.ticks.y = element_blank(),
+      axis.text    = element_text(color = "#444444", size = base_size - 1),
+      axis.title   = element_text(color = "#444444", face = "bold", size = base_size - 1),
+      axis.title.x = element_text(margin = margin(t = 8)),
+      axis.title.y = element_text(margin = margin(r = 8)),
+      axis.text.x = element_text(angle = 30, hjust = 1, vjust = 1),
+      
+      # Legend: horizontal, on top
+      legend.position = "right",
+      legend.justification = "left",
+      legend.title = element_blank(),
+      legend.text  = element_text(color = "#444444"),
+      
+      # Titles
+      plot.title    = element_text(face = "bold", size = base_size + 4, color = "#1A1A1A", hjust = .5),
+      plot.subtitle = element_text(color = "#666666", margin = margin(b = 10)),
+      
+      plot.margin = margin(12, 16, 8, 12))}
+
+#First Plot 
+plot1 = ggplot(sd1, aes(x = Date, y = Units, color = `PRODUCT NAME`,
+                       text = paste0(format(Date, "%b-%y"),
+                                     "<br>", scales::comma(Units, accuracy = 1), 'Units',
+                                      "<br>", `PRODUCT NAME`))) +
+  geom_line(aes(group = `PRODUCT NAME`))+
+  geom_point(size = 1.2) +
+  scale_y_continuous(labels = label_comma())+
+  scale_x_date(date_labels = "%b %y", date_breaks = '2 month')+
+  labs(x = 'Month', y = 'Number of Units', title = 'Items Received Each Month')+
+  scale_color_manual(values = pal) +
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#First Plotly
+graph1 = ggplotly(plot1, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Monthly Units by Category</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = FALSE,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11),
+      type = "date", autorange = TRUE, tickformat = "%b %y",
+      dtick = "M1",          # one tick per month
+      tickangle = -30, title = "Month"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE, 
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")  )
+
+
+#Second Plot
+plot2 = ggplot(sd2,
+               aes(x = Date, y = Units, color = `PRODUCT NAME`,
+                   text = paste0(format(Date, "%b-%y"),
+                                 "<br>", scales::comma(Units, accuracy = 1), ' Tons',
+                                 "<br>", `PRODUCT NAME`))) +
+  geom_line(aes(group = `PRODUCT NAME`))+
+  geom_point(size = 1.2) +
+  scale_y_continuous(labels = label_comma())+
+  scale_color_manual(values = pal2) +
+  scale_x_date(date_labels = "%b %y", date_breaks = '2 month')+
+  labs(x = 'Month', y = 'Number of Units', title = 'Tons Received Each Month')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#Second Plotly
+graph2 = ggplotly(plot2, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Monthly Tons by Category</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = FALSE,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11),
+      type = "date", autorange = TRUE, tickformat = "%b %y",
+      dtick = "M1",          # one tick per month
+      tickangle = -30, title = "Month"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE, 
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")
+    ) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+#First Bar Graph
+plot3 = ggplot(sd3, aes(x = `PRODUCT NAME`, y = Units, fill = `PRODUCT NAME`,
+               linetype = factor(FY, levels = c(27, 26)), alpha = factor(FY, levels = c(27, 26)),
+               text = paste0('Fiscal Year ',FY,
+                             "<br>", scales::comma(Units, accuracy = 1), ' Units',
+                             "<br>", `PRODUCT NAME`))) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7,
+           color = "grey25", linewidth = 0.8) +
+  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_alpha_manual(values = c(1, 0.45)) +
+  scale_y_continuous(labels = label_comma())+
+  scale_fill_manual(values = pal) +
+  labs(x = 'Product', y = 'Number of Units', title = 'Tons Received Each Month')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#Third Plotly
+graph3 = ggplotly(plot3, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Units by Category vs Prev Year</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = FALSE,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+      rangeselector = list(
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11)),
+      tickangle = -30, title = "Product"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE,
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+#Second Bar Graph
+plot4 = ggplot(sd4, aes(x = `PRODUCT NAME`, y = Units, fill = `PRODUCT NAME`,
+               linetype = factor(FY, levels = c(27, 26)), alpha = factor(FY, levels = c(27, 26)),
+               text = paste0('Fiscal Year ',FY,
+                             "<br>", scales::comma(Units, accuracy = 1), ' Tons',
+                             "<br>", `PRODUCT NAME`))) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7,
+           color = "grey25", linewidth = 0.8) +
+  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_alpha_manual(values = c(1, 0.45)) +
+  scale_y_continuous(labels = label_comma())+
+  scale_fill_manual(values = pal2) +
+  labs(x = 'Product', y = 'Number of Tons', title = 'Tons Received Each Month')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#Fourth Plotly
+graph4 = ggplotly(plot4, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Tons by Category vs Prev Year</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = FALSE,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+      rangeselector = list(
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11)),
+      tickangle = -30, title = "Product"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE,
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+
+################
+### Outflows ###
+################
+tons = read_xlsx('/Users/matt/R/RASCO/Tonnage.xlsx', 2)
+
+tons2 = tons[month(tons$Date, label = T, abbr = T) %in% months ,] %>%
+  group_by(FY, Disposal) %>%
+  summarise(Loads = sum(Loads, na.rm = T), .groups = 'drop')
+
+td1 = SharedData$new(tons, key = ~Disposal, group = 'tons')
+td2 = SharedData$new(tons2, key = ~Disposal, group = 'tons')
+
+products3 = sort(unique(tons$Disposal))
+
+dash_colors3 = c('#FFEFDB', '#66CDAA', '#008B8B', '#6E8B3D', '#1874CD', '#CD5555')   
+
+pal3 = setNames(rep_len(dash_colors3, length(products3)), products3)
+
+legend_css3 = paste0(
+  '.crosstalk-input-checkboxgroup input[value="', gsub('"', '\\\\"', names(pal3)), '"] + span::before {',
+  'content:""; display:inline-block; width:12px; height:12px; border-radius:2px;',
+  'margin-right:6px; background:', pal3, ';}',
+  collapse = '\n')
+
+
+#First Plot
+plot5 = ggplot(td1,
+               aes(x = Date, y = Loads, color = Disposal,
+                   text = paste0(format(Date, "%b-%y"),
+                                 "<br>", scales::comma(Loads, accuracy = 1), ' Loads',
+                                 "<br>", Disposal))) +
+  geom_line(aes(group = Disposal))+
+  geom_point(size = 1.2) +
+  scale_fill_manual(values = pal3) +
+  scale_y_continuous(labels = label_comma())+
+  scale_x_date(date_labels = "%b %y", date_breaks = '2 month')+
+  labs(x = 'Month', y = 'Number of Loads', title = 'Loads Hauled Out by Month')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#First Plotly
+graph5 = ggplotly(plot5, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Monthly Loads by Disposal Method</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = FALSE,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11),
+      type = "date", autorange = TRUE, tickformat = "%b %y",
+      dtick = "M1",          # one tick per month
+      tickangle = -30, title = "Month"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE, 
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")
+    ) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+#First Bar Graph
+plot6 = ggplot(td2, aes(x = Disposal, y = Loads, fill = Disposal,
+               linetype = factor(FY, levels = c(27, 26)), alpha = factor(FY, levels = c(27, 26)),
+               text = paste0('Fiscal Year ',FY,
+                             "<br>", scales::comma(Loads, accuracy = 1), ' Loads',
+                             "<br>", Disposal))) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7,
+           color = "grey25", linewidth = 0.8) +
+  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_alpha_manual(values = c(1, 0.45)) +
+  scale_y_continuous(labels = label_comma())+
+  labs(x = 'Disposal Method', y = 'Number of Units', title = 'Disposal Shipments Each Month')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#Second Plotly
+graph6 = ggplotly(plot6, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Loads by Disposal Method vs Prev Year</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = FALSE,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+      rangeselector = list(
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11)),
+      tickangle = -30, title = "Disposal Method"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE,
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+
+#############
+### P & L ###
+#############
+ls = read_xlsx('/Users/matt/R/RASCO/P & L.xlsx')
+ls = subset(ls, Source == 'Expense')
+
+ps = data[data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT', c(1,7,10,12)]
+names(ps)[1:2] = c('Category', 'Amount')
+ps$Source = 'Revenue'
+
+pnl = bind_rows(ls, ps)
+pnl2 = pnl %>%
+  group_by(Date, Source) %>%
+  summarise(Amount = sum(Amount, na.rm = T))
+pnl3 = pnl[pnl$FY == fy,] %>%
+  group_by(Category, Source) %>%
+  summarise(Amount = sum(Amount, na.rm = T))
+
+pl1 = SharedData$new(pnl3, key = ~Category, group = 'plcat')
+pl2 = SharedData$new(pnl2, key = ~Source, group = 'plsource')
+
+products4 = sort(unique(pnl$Category))
+products5 = sort(unique(pnl2$Source))
+
+dash_colors4 = c('#FAEBD7', '#66CDAA', '#8B7D6B', '#D8BFD8', '#A52A2A', '#FFD39B', '#8EE5EE',
+                       '#66CD00', '#D2691E', '#FF7F50', '#00FFFF', '#BCEE68',
+                       '#556B2F', '#9932CC', '#CD1076', '#1E90FF', '#0000FF', '#00688B', '#FFC125',
+                       '#87CEFA', '#9370DB', '#EE9A00', '#98FB98', '#548B54',
+                       '#8B668B', '#551A8B', '#4EEE94', '#40E0D0', '#EEEE00', '#8B8B00', '#104E8B',
+                       '#4682B4', '#436EEE', '#8B0000')   
+dash_colors5 = c('#CD0000', '#0000FF')
+
+pal4 = setNames(rep_len(dash_colors4, length(products4)), products4)
+pal5 = setNames(rep_len(dash_colors5, length(products5)), products5)
+
+legend_css4 = paste0(
+  '.crosstalk-input-checkboxgroup input[value="', gsub('"', '\\\\"', names(pal4)), '"] + span::before {',
+  'content:""; display:inline-block; width:12px; height:12px; border-radius:2px;',
+  'margin-right:6px; background:', pal4, ';}',
+  collapse = '\n')
+
+legend_css5 = paste0(
+  '.crosstalk-input-checkboxgroup input[value="', gsub('"', '\\\\"', names(pal5)), '"] + span::before {',
+  'content:""; display:inline-block; width:12px; height:12px; border-radius:2px;',
+  'margin-right:6px; background:', pal5, ';}',
+  collapse = '\n')
+
+#First Plot
+plot7 = ggplot(pl2,
+               aes(x = Date, y = Amount, color = Source,
+                   text = paste0(format(Date, "%b-%y"),
+                                 "<br>", scales::dollar(Amount, accuracy = 1), ' Dollars',
+                                 "<br>", Source))) +
+  geom_line(aes(group = Source))+
+  geom_point(size = 1.2) +
+  scale_color_manual(values = pal5) +
+  scale_y_continuous(labels = label_currency())+
+  scale_x_date(date_labels = "%b %y", date_breaks = '2 month')+
+  labs(x = 'Month', y = 'Dollars', title = 'Revenue and Expenses by Month')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#First Plotly
+graph7 = ggplotly(plot7, tooltip = "text") |>
+  layout(
+    # ggplotly handles titles poorly, so set them here
+    title = list(
+      text = paste0(
+        "<b>Monthly Revenue and Expenses</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = T,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11),
+      type = "date", autorange = TRUE, tickformat = "%b %y",
+      dtick = "M1",          # one tick per month
+      tickangle = -30, title = "Month"),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE, 
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")
+    ) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+
+#First Bar Graph
+tots = pnl3 %>%
+  group_by(Source) %>%
+  summarise(Total = sum(Amount, na.rm = T))
+
+plot8 = ggplot(pl1, aes(x = Source, y = Amount, fill = Category,
+               text = paste0('Fiscal Year ', fy,
+                             "<br>", scales::dollar(Amount, accuracy = 1), ' Dollars',
+                             "<br>", Category))) +
+  geom_col(position = 'stack', width = 0.7,
+           color = "grey80", linewidth = 0.3) +
+  geom_text(data = tots,  aes(x = Source, y = Total, label = scales::dollar(Total, accuracy = 1)),
+                              inherit.aes = FALSE, vjust = -.5, fontface = 'bold', size = 3.5)+
+  scale_y_continuous(labels = label_dollar())+
+  scale_fill_manual(values = pal4)+
+  labs(x = 'Revenue and Expense', y = 'Dollars', title = 'YTD Revenue and Expense by Source')+
+  theme_dashboard()+
+  theme(axis.line = element_line(color = 'grey60'),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+#Second Plotly
+graph8 = ggplotly(plot8, tooltip = "text") |>
+  layout(
+    title = list(
+      text = paste0(
+        "<b>Revenue vs Expenses YTD</b>",
+        "<br><sup style='color:#666666'>RASCO | Updated ", format(Sys.Date(), "%b %Y"), "</sup>"),
+      x = 0.5, xanchor = "center"),
+    showlegend = T,
+    hoverlabel = list(
+      bgcolor = "rgba(255, 255, 255, 0.4)",
+      bordercolor = "#CCCCCC",
+      font = list(family = "Arial", size = 12, color = "#222222")),
+    font = list(family = "Arial"),
+    margin = list(t = 80, r = 20, b = 50, l = 60),
+    xaxis = list(
+      rangeslider = list(visible = FALSE),
+      rangeselector = list(
+        bgcolor = "#F2F2F2", activecolor = "#D0D7DE", font = list(size = 11)),
+      tickangle = -30, title = ""),
+    yaxis = list(autorange = TRUE, rangemode = 'tozero', fixedrange = FALSE,
+                 tickmode = "auto", nticks = 6, tickformat = ",", gridcolor = "#E6E6E6")) |>
+  config(
+    displaylogo = FALSE,
+    displayModeBar = "hover",
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "toggleSpikelines")
+  )
+
+
+```
+
+
+# Monthly Volume
+
+##  Row {height="15%"}
+
+### c1
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Sales',
+  value = tags$span(
+    scales::dollar(sum(data$Total[data$year == 26 &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT'], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 100%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::dollar(sum(data$Total[data$year == year &
+                                                    data$month == month &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT'], na.rm = T ))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('coin'),
+  theme = 'primary'
+)
+```
+
+
+### c2
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Tickets',
+  value = tags$span(
+    scales::comma(sum(data$Tickets[data$year == 26 &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT'], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 80%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::comma(sum(data$Tickets[data$year == year &
+                                                    data$month == month &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT'], na.rm = T))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('ticket-perforated'),
+  theme = 'primary'
+)
+
+
+```
+
+
+### c3
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Products In',
+  value = tags$span(
+    scales::comma(sum(data$Units[data$year == 26 &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT'], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 80%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::comma(sum(data$Units[data$year == year &
+                                                    data$month == month &
+            data$`PRODUCT NAME` != 'GRAND TOTAL' &
+            data$`PRODUCT NAME` != 'TIRES-OUT' &
+            data$`PRODUCT NAME` != 'TRASH-OUT' &
+            data$`PRODUCT NAME` != 'BRUSH OUT'], na.rm = T))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('truck'),
+  theme = 'primary'
+)
+```
+
+## Monthly Volume {.tabset}
+### Units
+```{r}
+#| padding: 0
+#| echo: false
+#| layout: [[12,44,44]]
+tagList(
+  tags$style(HTML(legend_css)),
+  tags$div(
+    class = "checkbox", style = "margin-bottom: 4px;",
+    tags$label(
+      tags$input(type = "checkbox", id = "prod", checked = NA),
+      tags$span(tags$b("All"))
+    )
+  ),
+  filter_checkbox(id = 'prod', label = NULL, sharedData = sd1,
+                  group = ~`PRODUCT NAME`, inline = FALSE),
+  tags$script(HTML("
+    $(document).ready(function() {
+      setTimeout(function() {
+        var $boxes = $('#prod input[type=checkbox]');
+        var $all   = $('#prod');
+
+        // start with everything checked
+        $boxes.prop('checked', true).trigger('change');
+
+        // All box toggles every product
+        $all.on('change', function() {
+          $boxes.prop('checked', this.checked).trigger('change');
+        });
+
+        // All box stays in sync when individual boxes change
+        $boxes.on('change', function() {
+          $all.prop('checked', $boxes.filter(':checked').length === $boxes.length);
+        });
+      }, 300);
+    });
+  "))
+)
+graph1
+graph3
+```
+
+
+### Tons
+```{r}
+#| padding: 0
+#| echo: false
+#| layout: [[12,44,44]]
+tagList(
+  tags$style(HTML(legend_css2)),
+  tags$div(
+    class = "checkbox", style = "margin-bottom: 4px;",
+    tags$label(
+      tags$input(type = "checkbox", id = "prod2", checked = NA),
+      tags$span(tags$b("All"))
+    )
+  ),
+  filter_checkbox(id = 'prod2', label = NULL, sharedData = sd2,
+                  group = ~`PRODUCT NAME`, inline = FALSE),
+  tags$script(HTML("
+    $(document).ready(function() {
+      setTimeout(function() {
+        var $boxes = $('#prod2 input[type=checkbox]');
+        var $all   = $('#prod2');
+
+        // start with everything checked
+        $boxes.prop('checked', true).trigger('change');
+
+        // All box toggles every product
+        $all.on('change', function() {
+          $boxes.prop('checked', this.checked).trigger('change');
+        });
+
+        // All box stays in sync when individual boxes change
+        $boxes.on('change', function() {
+          $all.prop('checked', $boxes.filter(':checked').length === $boxes.length);
+        });
+      }, 300);
+    });
+  "))
+)
+graph2
+graph4
+```
+
+
+# Outflows
+##  Row {height="15%"}
+
+### c1
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Loads Hauled',
+  value = tags$span(
+    scales::comma(sum(tons$Loads[tons$FY == 27], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 100%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::comma(sum(tons$Loads[tons$FY == fy &
+                                                  month(tons$Date, label = T, abbr = T) == month &
+                                                  !grepl('Tire|Wood|Mattre', tons$Disposal)],
+                                   na.rm = T))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('truck-flatbed'),
+  theme = 'primary'
+)
+```
+
+
+### c2
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Tires Disposed',
+  value = tags$span(
+    scales::comma(sum(tons$Loads[grepl('Tire', tons$Disposal) &
+                                   tons$FY == fy], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 80%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::comma(sum(tons$Loads[grepl('Tire', tons$Disposal) &
+                                   tons$FY == fy &
+                                     month(tons$Date, label = T, abbr = T) == month], na.rm = T))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('gear'),
+  theme = 'primary'
+)
+
+
+```
+
+
+### c3
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Mattresses',
+  value = tags$span(
+    scales::comma(sum(tons$Loads[grepl('Mattress', tons$Disposal) &
+                                   tons$FY == fy], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 80%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::comma(sum(tons$Loads[grepl('Mattress', tons$Disposal) &
+                                   tons$FY == fy &
+                                     month(tons$Date, label = T, abbr = T) == month], na.rm = T))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('tablet-landscape'),
+  theme = 'primary'
+)
+```
+
+## Loads
+```{r}
+#| padding: 0
+#| echo: false
+#| layout: [[12,44,44]]
+tagList(
+  tags$style(HTML(legend_css3)),
+  tags$div(
+    class = "checkbox", style = "margin-bottom: 4px;",
+    tags$label(
+      tags$input(type = "checkbox", id = "tons", checked = NA),
+      tags$span(tags$b("All"))
+    )
+  ),
+  filter_checkbox(id = 'tons', label = NULL, sharedData = td2,
+                  group = ~Disposal, inline = FALSE),
+  tags$script(HTML("
+    $(document).ready(function() {
+      setTimeout(function() {
+        var $boxes = $('#tons input[type=checkbox]');
+        var $all   = $('#tons');
+
+        // start with everything checked
+        $boxes.prop('checked', true).trigger('change');
+
+        // All box toggles every product
+        $all.on('change', function() {
+          $boxes.prop('checked', this.checked).trigger('change');
+        });
+
+        // All box stays in sync when individual boxes change
+        $boxes.on('change', function() {
+          $all.prop('checked', $boxes.filter(':checked').length === $boxes.length);
+        });
+      }, 300);
+    });
+  "))
+)
+graph5
+graph6
+```
+
+
+# Net Operating Position
+##  Row {height="15%"}
+
+### c1
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Revenue Due',
+  value = tags$span(
+    scales::dollar(sum(pnl$Amount[pnl$FY == fy &
+                                   pnl$Source == 'Revenue'], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 100%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::dollar(sum(pnl$Amount[pnl$FY == fy &
+                                                  month(pnl$Date, label = T, abbr = T) == month &
+                                                  pnl$Source == 'Revenue'],na.rm = T))),
+      style = "font-size: 0.9rem; color: #7CFC9A;"
+    )
+  ),
+  showcase = bs_icon('bag-plus'),
+  theme = 'primary'
+)
+```
+
+
+### c2
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+value_box(
+  title = 'YTD Expenses',
+  value = tags$span(
+    scales::dollar(sum(pnl$Amount[pnl$FY == fy &
+                                   pnl$Source == 'Expense'], na.rm = T)),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 100%;",
+    tags$span(
+      bs_icon("arrow-up"),
+      paste0(" +", scales::dollar(sum(pnl$Amount[pnl$FY == fy &
+                                                  month(pnl$Date, label = T, abbr = T) == month &
+                                                  pnl$Source == 'Expense'], na.rm = T))),
+      style = "font-size: 0.9rem; color: #B22222;"
+    )
+  ),
+  showcase = bs_icon('bag-dash'),
+  theme = 'primary'
+)
+
+
+```
+
+
+### c3
+
+```{r}
+library(bslib)
+library(bsicons)
+library(shiny)
+
+ytdnet = sum(pnl$Amount[pnl$FY == fy &
+                                   pnl$Source == 'Revenue'], na.rm = T) - 
+                     sum(pnl$Amount[pnl$FY == fy &
+                                   pnl$Source == 'Expense'], na.rm = T)
+monthnet = sum(pnl$Amount[pnl$FY == fy &
+                                                  month(pnl$Date, label = T, abbr = T) == month &
+                                                  pnl$Source == 'Revenue'], na.rm = T) -
+               sum(pnl$Amount[pnl$FY == fy &
+                                month(pnl$Date, label = T, abbr = T) == month &
+                                pnl$Source == 'Expense'], na.rm = T)
+
+is_up       = monthnet >= 0
+arrow_icon  = if (is_up) "arrow-up" else "arrow-down"
+change_col  = if (is_up) "#7CFC9A" else "#B22222"   # green / red
+change_sign = if (is_up) "+" else "-"
+
+value_box(
+  title = 'YTD Net Position',
+  value = tags$span(
+    scales::dollar(ytdnet),
+    style = "font-size: 1.5rem; display: flex; align-items: baseline; justify-content: space-between; width: 100%;",
+    tags$span(
+      bs_icon(arrow_icon),
+      paste0(" ", change_sign, scales::dollar(abs(monthnet))),
+      style = paste0("font-size: 0.9rem; color: ", change_col, ';')
+  )
+  ),
+  showcase = bs_icon('cash-coin'),
+  theme = 'primary'
+)
+```
+
+## P & L
+```{r}
+#| padding: 0
+#| echo: false
+#| layout: [[55,45]]
+
+graph7
+graph8
+```
+
+
+
+
